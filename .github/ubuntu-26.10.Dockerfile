@@ -35,6 +35,8 @@ RUN apt-get update && apt-get install --no-install-recommends -y \
     python3-pip \
     python3-scapy \
     python3-sphinx \
+    jq \
+    bpftool \
     sed \
     xxd && \
     rm -rf /var/lib/apt/lists/*

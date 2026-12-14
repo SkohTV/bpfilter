@@ -1,0 +1,94 @@
+name: CI - custom
+
+# Run CI when a commit lands on the main branch and when a PR for main is
+# opened.
+on:
+  push:
+    branches:
+      - ci-run
+
+env:
+  REGISTRY: ghcr.io
+
+permissions:
+  checks: write
+  contents: read
+  id-token: write
+  packages: write
+  pages: write
+  pull-requests: write
+
+jobs:
+  create-images:
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+    runs-on: ubuntu-latest
+    name: "Image"
+    steps:
+      - name: Checkout bpfilter
+        uses: actions/checkout@v6
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Log to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Build the container images and use the existing images as cache
+      - name: Build and push container image
+        uses: docker/build-push-action@v7
+        with:
+          file: .github/ubuntu-26.10.Dockerfile
+          push: ${{ github.event_name == 'push' && 'true' || 'false' }}
+          tags: ghcr.io/skohtv/bpfilter:ubuntu-26-10
+          cache-from: type=gha,scope=ubuntu-26-10
+          cache-to: type=gha,mode=max,scope=ubuntu-26-10
+
+  build:
+    needs: create-images
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+    runs-on: ubuntu-latest
+    container: ghcr.io/skohtv/bpfilter:ubuntu-26-10
+    name: "Build:"
+    steps:
+      - name: Checkout bpfilter
+        uses: actions/checkout@v6
+      - name: Configure the build
+        run: cmake -S $GITHUB_WORKSPACE -B $GITHUB_WORKSPACE/build -DWITH_TESTS=OFF
+      - name: Build all
+        run: make -C $GITHUB_WORKSPACE/build -j `nproc`
+
+  test:
+    needs: create-images
+    timeout-minutes: 5
+    container:
+      image: ghcr.io/skohtv/bpfilter:ubuntu-26-10
+      options: --privileged
+    runs-on: ubuntu-latest
+    name: "Test"
+    steps:
+      - name: Checkout bpfilter
+        uses: actions/checkout@v6
+
+      - name: Mount bpffs
+        run: mount bpffs /sys/fs/bpf -t bpf
+
+      - name: Configure the build
+        run: cmake -S $GITHUB_WORKSPACE -B $GITHUB_WORKSPACE/build -DENABLE_COVERAGE=1
+
+      - name: Run unit tests
+        run: ctest --test-dir $GITHUB_WORKSPACE/build -L unit --verbose
+
+      - name: Run end-to-end tests
+        run: ctest --test-dir $GITHUB_WORKSPACE/build -L e2e --verbose
+
+      - name: Run integration tests
+        run: ctest --test-dir $GITHUB_WORKSPACE/build -L integration --verbose
+
+      - name: Generate the coverage report
+        run: make -C $GITHUB_WORKSPACE/build coverage
+
